@@ -1,0 +1,9 @@
+# Core server uses Python standard library only!
+# Piper TTS CLI:
+piper-tts>=1.2.0
+
+# Optional: only needed if running mic_test.py in terminal
+sounddevice>=0.4.6
+soundfile>=0.12.1
+numpy>=1.24.0
+

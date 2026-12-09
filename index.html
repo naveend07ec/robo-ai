@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Thiruvalluvar Voice AI (Gemini + Valluvar Voice)</title>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --chat-bg: #1e293b;
+            --primary: #3b82f6;
+            --accent: #ef4444;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --user-msg: #2563eb;
+            --bot-msg: #334155;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        .chat-container {
+            width: 100%;
+            max-width: 650px;
+            height: 90vh;
+            background: var(--chat-bg);
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            border: 1px solid #334155;
+        }
+        .header {
+            padding: 18px 20px;
+            background: rgba(30, 41, 59, 0.95);
+            border-bottom: 1px solid #334155;
+            text-align: center;
+        }
+        .header h1 {
+            margin: 0;
+            font-size: 1.4rem;
+            color: var(--primary);
+        }
+        .header p {
+            margin: 4px 0 0;
+            font-size: 0.85rem;
+            color: var(--text-muted);
+        }
+        .messages {
+            flex-grow: 1;
+            padding: 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .message {
+            max-width: 82%;
+            padding: 12px 16px;
+            border-radius: 12px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+        .message.user {
+            align-self: flex-end;
+            background: var(--user-msg);
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+        .message.bot {
+            align-self: flex-start;
+            background: var(--bot-msg);
+            border-bottom-left-radius: 4px;
+        }
+        .audio-player {
+            margin-top: 10px;
+            width: 100%;
+            height: 34px;
+        }
+        .input-area {
+            padding: 14px 16px;
+            background: var(--chat-bg);
+            border-top: 1px solid #334155;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        input {
+            flex-grow: 1;
+            background: #0f172a;
+            border: 1px solid #334155;
+            padding: 12px 14px;
+            border-radius: 8px;
+            color: white;
+            font-size: 1rem;
+            outline: none;
+        }
+        input:focus { border-color: var(--primary); }
+        button {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.95rem;
+            font-weight: 600;
+        }
+        button:hover { opacity: 0.9; }
+        button:disabled { background: #475569; cursor: not-allowed; }
+        #micBtn {
+            background: #10b981;
+            min-width: 115px;
+        }
+        #micBtn.recording {
+            background: var(--accent);
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="chat-container">
+    <div class="header">
+        <h1>Thiruvalluvar Voice AI (Gemini Edition)</h1>
+        <p>Voice &rarr; Gemini API &rarr; Thiruvalluvar Piper TTS Voice</p>
+    </div>
+
+    <div class="messages" id="messages">
+        <div class="message bot">வணக்கம்! நான் திருவள்ளுவர். என்னிடம் குரல் மூலமாகவோ அல்லது எழுத்து மூலமாகவோ எதைப் பற்றியும் கேளுங்கள்.</div>
+    </div>
+
+    <div class="input-area">
+        <button id="micBtn" onclick="toggleRecording()">Speak</button>
+        <input type="text" id="queryInput" placeholder="தமிழிலோ ஆங்கிலத்திலோ கேளுங்கள்..." onkeypress="if(event.key==='Enter') sendText()">
+        <button id="sendBtn" onclick="sendText()">Send</button>
+    </div>
+</div>
+
+<script>
+    const API_BASE = window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:8000';
+    const messages = document.getElementById('messages');
+    const input = document.getElementById('queryInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const micBtn = document.getElementById('micBtn');
+
+    let isRecording = false;
+    let audioCtx = null;
+    let mediaStream = null;
+    let scriptProcessor = null;
+    let recordedChunks = [];
+
+    function appendMessage(text, isUser = false, audioBlob = null) {
+        const msgDiv = document.createElement('div');
+        msgDiv.className = `message ${isUser ? 'user' : 'bot'}`;
+        msgDiv.innerText = text;
+        if (audioBlob) {
+            const audio = document.createElement('audio');
+            audio.controls = true;
+            audio.autoplay = true;
+            audio.className = 'audio-player';
+            audio.src = URL.createObjectURL(audioBlob);
+            msgDiv.appendChild(audio);
+        }
+        messages.appendChild(msgDiv);
+        messages.scrollTop = messages.scrollHeight;
+    }
+
+    function encodeWav(samples, sampleRate) {
+        const buffer = new ArrayBuffer(44 + samples.length * 2);
+        const view = new DataView(buffer);
+        const writeStr = (offset, str) => { for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i)); };
+        writeStr(0, 'RIFF');
+        view.setUint32(4, 36 + samples.length * 2, true);
+        writeStr(8, 'WAVE');
+        writeStr(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, 'data');
+        view.setUint32(40, samples.length * 2, true);
+        let offset = 44;
+        for (let i = 0; i < samples.length; i++, offset += 2) {
+            const s = Math.max(-1, Math.min(1, samples[i]));
+            view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        }
+        return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    async function toggleRecording() {
+        if (!isRecording) {
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+                const source = audioCtx.createMediaStreamSource(mediaStream);
+                scriptProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+                recordedChunks = [];
+                scriptProcessor.onaudioprocess = (e) => {
+                    recordedChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+                };
+                source.connect(scriptProcessor);
+                scriptProcessor.connect(audioCtx.destination);
+                isRecording = true;
+                micBtn.innerText = 'Stop';
+                micBtn.classList.add('recording');
+            } catch (err) {
+                alert('Microphone access denied: ' + err.message);
+            }
+        } else {
+            isRecording = false;
+            micBtn.innerText = 'Speak';
+            micBtn.classList.remove('recording');
+            scriptProcessor.disconnect();
+            mediaStream.getTracks().forEach(t => t.stop());
+
+            const totalLen = recordedChunks.reduce((acc, c) => acc + c.length, 0);
+            const merged = new Float32Array(totalLen);
+            let offset = 0;
+            for (const c of recordedChunks) { merged.set(c, offset); offset += c.length; }
+            const wavBlob = encodeWav(merged, audioCtx.sampleRate);
+            await audioCtx.close();
+
+            appendMessage('🎤 (குரல் கேள்வி அனுப்பப்பட்டது...)', true);
+            await sendAudio(wavBlob);
+        }
+    }
+
+    async function sendAudio(wavBlob) {
+        sendBtn.disabled = true;
+        micBtn.disabled = true;
+        try {
+            const res = await fetch(`${API_BASE}/api/v1/voice/talk`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'audio/wav' },
+                body: wavBlob
+            });
+            if (!res.ok) throw new Error(await res.text());
+            const replyHeader = res.headers.get('X-Reply-Text');
+            const replyText = replyHeader ? decodeURIComponent(replyHeader) : '🔊 (திருவள்ளுவர் பதில்)';
+            const audioBlob = await res.blob();
+            appendMessage(replyText, false, audioBlob);
+        } catch (err) {
+            appendMessage('Error: ' + err.message, false);
+        } finally {
+            sendBtn.disabled = false;
+            micBtn.disabled = false;
+        }
+    }
+
+    async function sendText() {
+        const text = input.value.trim();
+        if (!text) return;
+        appendMessage(text, true);
+        input.value = '';
+        sendBtn.disabled = true;
+        micBtn.disabled = true;
+        try {
+            const res = await fetch(`${API_BASE}/api/v1/voice/chat-text`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text })
+            });
+            if (!res.ok) throw new Error(await res.text());
+            const replyHeader = res.headers.get('X-Reply-Text');
+            const replyText = replyHeader ? decodeURIComponent(replyHeader) : '🔊 (திருவள்ளுவர் பதில்)';
+            const audioBlob = await res.blob();
+            appendMessage(replyText, false, audioBlob);
+        } catch (err) {
+            appendMessage('Error: ' + err.message, false);
+        } finally {
+            sendBtn.disabled = false;
+            micBtn.disabled = false;
+            input.focus();
+        }
+    }
+</script>
+</body>
+</html>
+
