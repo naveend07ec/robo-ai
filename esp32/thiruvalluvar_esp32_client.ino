@@ -45,8 +45,8 @@
 const char* WIFI_SSID     = "YOUR_WIFI_NAME";      // <-- Put Wi-Fi name here
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";  // <-- Put Wi-Fi password here
 
-// Your live Cloudflare Tunnel endpoint:
-const char* SERVER_URL    = "https://rare-houses-only-disclaimer.trycloudflare.com/api/v1/voice/talk";
+// Your deployed backend URL (or Cloudflare Tunnel URL) + /api/v1/voice/talk
+const char* SERVER_URL    = "https://your-deployed-server.com/api/v1/voice/talk";
 
 // ─── 2. Pin Definitions (From Your Exact Schematic) ───────────────────────────
 #define BUTTON_PIN      0     // Built-in BOOT button on ESP32
@@ -124,7 +124,7 @@ void setupI2SSpeaker() {
     .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX),
     .sample_rate = 22050, // Piper TTS standard sample rate
     .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
-    .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,
+    .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT, // Piper TTS outputs mono 22050Hz WAV
     .communication_format = I2S_COMM_FORMAT_STAND_I2S,
     .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
     .dma_buf_count = 6,
@@ -258,7 +258,10 @@ void setup() {
     Serial.println("Using Internal Heap for audio buffer");
   }
 
-  // Connect to Wi-Fi
+  // Force clean Wi-Fi Station Mode
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  delay(100);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   while (WiFi.status() != WL_CONNECTED) {
     delay(400);
