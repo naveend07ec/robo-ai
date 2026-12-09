@@ -52,7 +52,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 PORT = int(os.environ.get("PORT", 8000))
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 PIPER_EXECUTABLE = os.environ.get("PIPER_EXECUTABLE_PATH", "piper")
 PIPER_MODEL_REL = os.environ.get("PIPER_MODEL_PATH", "./models/tts/ta_IN-ValluvarNeural-medium.onnx")
 PIPER_MODEL_PATH = os.path.abspath(os.path.join(BASE_DIR, PIPER_MODEL_REL)) if not os.path.isabs(PIPER_MODEL_REL) else PIPER_MODEL_REL
