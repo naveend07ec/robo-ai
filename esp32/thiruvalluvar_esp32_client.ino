@@ -45,8 +45,8 @@
 const char* WIFI_SSID     = "YOUR_WIFI_NAME";      // <-- Put Wi-Fi name here
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";  // <-- Put Wi-Fi password here
 
-// Your deployed backend URL (or Cloudflare Tunnel URL) + /api/v1/voice/talk
-const char* SERVER_URL    = "https://your-deployed-server.com/api/v1/voice/talk";
+// Your deployed Render backend URL + /api/v1/voice/talk
+const char* SERVER_URL    = "https://robo-ai-byn0.onrender.com/api/v1/voice/talk";
 
 // ─── 2. Pin Definitions (From Your Exact Schematic) ───────────────────────────
 #define BUTTON_PIN      0     // Built-in BOOT button on ESP32
@@ -205,13 +205,16 @@ void sendAndPlayResponse(int totalWavBytes) {
   HTTPClient http;
   http.begin(client, SERVER_URL);
   http.addHeader("Content-Type", "audio/wav");
-  http.setTimeout(35000); // 35s timeout for AI inference & network transit
+  http.setTimeout(60000); // 60s timeout for Render cloud inference & network transit
 
   int httpCode = http.POST(recordBuffer, totalWavBytes);
 
   if (httpCode == HTTP_CODE_OK) {
     showStatus("Speaking...", "Playing Tamil response");
     WiFiClient* stream = http.getStreamPtr();
+
+    int totalSize = http.getSize();
+    int bytesRemaining = (totalSize > 44) ? (totalSize - 44) : -1;
 
     // Skip the 44-byte WAV header from the incoming response
     uint8_t headerDiscard[44];
@@ -220,10 +223,17 @@ void sendAndPlayResponse(int totalWavBytes) {
     uint8_t playBuffer[512];
     size_t bytesWritten;
 
-    while (http.connected() && (stream->available() || stream->connected())) {
-      int len = stream->readBytes(playBuffer, sizeof(playBuffer));
+    while ((bytesRemaining > 0 || (bytesRemaining == -1 && http.connected())) && (stream->available() || stream->connected())) {
+      int toRead = sizeof(playBuffer);
+      if (bytesRemaining > 0 && bytesRemaining < toRead) {
+        toRead = bytesRemaining;
+      }
+      int len = stream->readBytes(playBuffer, toRead);
       if (len > 0) {
         i2s_write(I2S_SPK_PORT, playBuffer, len, &bytesWritten, portMAX_DELAY);
+        if (bytesRemaining > 0) bytesRemaining -= len;
+      } else if (!stream->available() && !http.connected()) {
+        break;
       }
     }
     showStatus("Ready!", "Hold BOOT to speak");
