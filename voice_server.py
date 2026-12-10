@@ -16,18 +16,21 @@ Run:
 """
 
 import os
+import io
 import re
 import time
 import json
+import wave
 import base64
 import shutil
 import argparse
 import tempfile
+import threading
 import subprocess
 import urllib.request
 import urllib.parse
 import urllib.error
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -73,6 +76,19 @@ def clean_for_tts(text: str) -> str:
     text = re.sub(r"[*_`#>~|]", "", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
+
+
+# Pre-load PiperVoice in memory if piper-tts is installed in this Python env
+PIPER_VOICE = None
+PIPER_LOCK = threading.Lock()
+try:
+    from piper import PiperVoice
+    if os.path.exists(PIPER_MODEL_PATH):
+        print(f"[INIT] Pre-loading Piper TTS model into memory: {PIPER_MODEL_PATH}")
+        PIPER_VOICE = PiperVoice.load(PIPER_MODEL_PATH, use_cuda=False)
+        print("[INIT] Piper TTS model loaded in memory!")
+except ImportError:
+    PIPER_VOICE = None
 
 
 def call_gemini_with_audio(audio_bytes: bytes, mime_type: str = "audio/wav") -> str:
@@ -179,10 +195,19 @@ def call_gemini_with_text(user_text: str) -> str:
 
 
 def synthesize_piper_tts(text: str) -> bytes:
-    """Synthesize Tamil text into a WAV audio buffer using local Piper TTS."""
+    """Synthesize Tamil text into a WAV audio buffer using Piper TTS."""
     if not os.path.exists(PIPER_MODEL_PATH):
         raise FileNotFoundError(f"Piper model not found at: {PIPER_MODEL_PATH}")
 
+    # Fast in-memory synthesis (avoids reloading 60MB ONNX model per request)
+    if PIPER_VOICE is not None:
+        buf = io.BytesIO()
+        with PIPER_LOCK:
+            with wave.open(buf, "wb") as wav_file:
+                PIPER_VOICE.synthesize_wav(text, wav_file)
+        return buf.getvalue()
+
+    # Fallback to CLI subprocess if piper-tts is installed in another Python
     piper_bin = shutil.which(PIPER_EXECUTABLE) or PIPER_EXECUTABLE
 
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -193,7 +218,7 @@ def synthesize_piper_tts(text: str) -> bytes:
             f.write(text)
 
         cmd = [piper_bin, "-m", PIPER_MODEL_PATH, "-i", in_txt, "-f", out_wav]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         if proc.returncode != 0 or not os.path.exists(out_wav):
             raise RuntimeError(f"Piper TTS failed: {proc.stderr or proc.stdout}")
 
@@ -202,6 +227,11 @@ def synthesize_piper_tts(text: str) -> bytes:
 
 
 class GeminiVoiceHandler(BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+
     def do_OPTIONS(self):
         self.send_response(200)
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -225,7 +255,9 @@ class GeminiVoiceHandler(BaseHTTPRequestHandler):
 
         if self.path == "/health":
             api_ok = bool(GEMINI_API_KEY and GEMINI_API_KEY != "YOUR_GEMINI_API_KEY_HERE")
-            piper_ok = os.path.exists(PIPER_MODEL_PATH) and bool(shutil.which(PIPER_EXECUTABLE) or os.path.exists(PIPER_EXECUTABLE))
+            piper_ok = os.path.exists(PIPER_MODEL_PATH) and (
+                PIPER_VOICE is not None or bool(shutil.which(PIPER_EXECUTABLE) or os.path.exists(PIPER_EXECUTABLE))
+            )
             body = json.dumps({
                 "status": "online",
                 "service": "Thiruvalluvar Voice AI (Gemini + Piper TTS)",
@@ -354,7 +386,7 @@ def main():
     print(f" ESP32 Endpoint: POST http://localhost:{PORT}/api/v1/voice/talk")
     print("=" * 65)
 
-    httpd = HTTPServer(("0.0.0.0", PORT), GeminiVoiceHandler)
+    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), GeminiVoiceHandler)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

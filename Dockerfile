@@ -10,6 +10,8 @@ COPY voice_server.py index.html ./
 COPY models/ ./models/
 
 ENV PORT=8000
+ENV PYTHONUNBUFFERED=1
+ENV OMP_NUM_THREADS=1
 ENV PIPER_EXECUTABLE_PATH=piper
 ENV PIPER_MODEL_PATH=./models/tts/ta_IN-ValluvarNeural-medium.onnx
 
